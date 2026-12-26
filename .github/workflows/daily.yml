@@ -64,6 +64,10 @@ jobs:
           key: sec-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: sec-
 
+      - name: Check that the record can be saved before making it
+        if: steps.check.outputs.due == 'true'
+        run: git push --dry-run
+
       - name: Lock and grade
         if: steps.check.outputs.due == 'true'
         run: python -m src.live
