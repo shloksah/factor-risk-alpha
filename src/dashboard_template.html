@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Alpha signal dashboard</title>
+<meta name="claude:search" content="Dashboard for a stock alpha signal built on residual returns. Pick a model, target horizon, signal version and date range, then read its rank IC, long-short profit after costs, quintile returns, latest stock ranking and a single-stock view. A live section locks each day's predictions before the outcome and plots predicted against actual returns beside the backtest.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191919);--band:light-dark(#eaf2fc,#202a37);--ink:light-dark(#191919,#efefef);--muted:light-dark(#5f5f5f,#a6a6a6);--line:light-dark(#e2e2e2,#363636);--blue:light-dark(#257de0,#338ced);--orange:light-dark(#f47230,#e76624);--warn:light-dark(#ffe3a8,#5a4210)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.w{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
+#sim{background:var(--warn);padding-block:12px;font-weight:600}
+header{background:var(--band);padding-block:28px 20px}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.08;margin:0 0 8px;text-wrap:balance}
+h2{font-size:18px;margin:0 0 2px}p{margin:0 0 12px;max-width:70ch}.m{color:var(--muted);font-size:14px}
+form{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}
+label{font-size:13px;color:var(--muted);display:grid;gap:4px}
+select,input{font:16px system-ui;height:44px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#kpi{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:20px;padding-block:24px;border-bottom:1px solid var(--line)}
+#kpi b{display:block;font-size:30px;line-height:1.15;font-weight:600;font-variant-numeric:tabular-nums}
+.g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 40px;padding-block:32px}
+.key{display:flex;gap:16px;font-size:13px;color:var(--muted)}.key i{display:inline-block;width:16px;height:3px;margin-right:6px;vertical-align:middle}
+svg{display:block;width:100%;height:240px;touch-action:pan-y}svg text{fill:var(--muted);font:13px system-ui}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px 7px 0;border-bottom:1px solid var(--line);text-align:right}th{color:var(--muted);font-weight:500}
+th:first-child,td:first-child,.l{text-align:left}.scroll{overflow-x:auto}
+td button{all:unset;cursor:pointer;color:var(--blue);font-weight:600;padding-block:6px}td button:focus-visible{outline:2px solid var(--blue)}
+.bar{display:grid;grid-template-columns:150px 1fr 52px;gap:10px;align-items:center;font-size:14px;padding:5px 0}
+.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.t{position:relative;height:12px;background:var(--line);border-radius:3px}.t i{position:absolute;inset-block:0;background:var(--blue);border-radius:3px}
+#stock{background:var(--band);padding-block:32px}#stock .g{padding-block:20px 0}
+#live-s{padding-block:32px 8px;border-bottom:1px solid var(--line)}#live-s .g{padding-block:20px 28px}.big{font-size:26px;line-height:1.15;margin-bottom:8px}
+.key i.dot{width:9px;height:9px;border:2px solid var(--orange);border-radius:50%}.key{flex-wrap:wrap;margin-top:6px}
+details{margin-bottom:24px}summary{cursor:pointer;color:var(--blue);padding-block:10px}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 10px;border-radius:5px;white-space:pre;z-index:9}
+@media(max-width:760px){.g{grid-template-columns:minmax(0,1fr)}#kpi{grid-template-columns:repeat(2,minmax(0,1fr))}form label{flex:1 1 140px}.bar{grid-template-columns:120px 1fr 44px}}
+</style></head><body>
+<div id="sim" hidden><div class="w">Simulated data. Made-up stocks with a planted signal, used to test this page. Nothing here describes a real market.</div></div>
+<header><div class="w"><h1 id="title">Alpha signal</h1><p id="sub"></p>
+<form id="controls">
+<label>Date range<select id="range"><option value="0">All out-of-sample</option><option value="504">Last 2 years</option><option value="252">Last year</option><option value="126">Last 6 months</option></select></label>
+<label>Model<select id="model"><option value="lgbm">LightGBM</option><option value="ridge">Ridge</option></select></label>
+<label>Target<select id="horizon"></select></label>
+<label>Signal<select id="signal"><option value="neutral">Factor-neutral</option><option value="raw">Raw</option></select></label>
+</form></div></header>
+<main><div class="w" id="live-s">
+<h2 class="big">Live: predicted vs actual</h2><p id="lvSub"></p>
+<label style="max-width:260px">Chart shows<select id="view"><option value="day">Each day</option><option value="sum">Running total, finished days</option></select></label>
+<div class="g">
+<section><h2>Live record</h2><p class="m lvWhat"></p><svg id="cLive" role="img" aria-label="Live predicted and actual return gap by prediction date"></svg></section>
+<section><h2>Backtest, not live</h2><p class="m" id="bkSub"></p><svg id="cBack" role="img" aria-label="Backtest predicted and actual return gap by prediction date"></svg></section>
+</div>
+<div class="key" style="margin:-16px 0 28px"><span><i style="background:var(--blue)"></i>Predicted</span><span><i style="background:var(--orange)"></i>Actual</span><span><i class="dot"></i>Actual so far, not finished</span></div>
+<div class="g" style="padding-top:0">
+<section><h2>Score so far</h2><p class="m">Only finished days count.</p><table id="lvScore"></table><p class="m" id="lvPower" style="margin-top:12px"></p></section>
+<section><h2>Strongest calls</h2><p class="m" id="lvPickSub"></p><label style="max-width:260px;margin-bottom:8px">Prediction date<select id="lvDay"></select></label><table id="lvPicks"></table></section>
+</div>
+<details><summary>Every locked day</summary><div class="scroll"><table id="lvLog"></table></div></details>
+</div><div class="w">
+<h2 class="big" style="margin-top:32px">Backtest</h2>
+<div id="kpi"></div>
+<div class="g">
+<section><h2>Is the signal still working?</h2><p class="m">Rank IC, 63-day average. Above zero means higher-ranked stocks did better.</p><svg id="cIc" role="img" aria-label="Rolling rank IC"></svg></section>
+<section><h2>Does it make money after costs?</h2><p class="m">Cumulative long-short profit in residual returns, % of one side.</p><svg id="cPnl" role="img" aria-label="Cumulative profit, gross and net"></svg><div class="key"><span><i style="background:var(--orange)"></i>Gross</span><span><i style="background:var(--blue)"></i><span id="netKey"></span></span></div></section>
+<section><h2>Do better ranks earn more?</h2><p class="m" id="qSub"></p><svg id="cQ" role="img" aria-label="Forward residual return by quintile"></svg></section>
+<section><h2>How long does it last?</h2><p class="m">Mean rank IC against forward residual returns of each length.</p><svg id="cD" role="img" aria-label="IC decay"></svg></section>
+</div>
+<section><h2>Year by year</h2><div class="scroll"><table id="years"></table></div></section>
+<div class="g">
+<section><h2>Highest-ranked stocks</h2><p class="m rankSub"></p><table id="top"></table></section>
+<section><h2>Lowest-ranked stocks</h2><p class="m rankSub"></p><table id="bottom"></table></section>
+</div></div>
+<div id="stock"><div class="w"><h2>Look up a stock</h2>
+<label style="max-width:260px;margin-top:10px">Ticker<input id="ticker" list="names" autocomplete="off"></label><datalist id="names"></datalist>
+<p id="stockSub" style="margin-top:14px" aria-live="polite"></p>
+<div id="lvStock"><h2 style="margin-top:12px">Live: predicted vs actual rank</h2><p class="m" id="lvStockSub"></p><svg id="cLiveStock" role="img" aria-label="Live predicted and actual percentile for this stock"></svg><div class="key"><span><i style="background:var(--blue)"></i>Predicted</span><span><i style="background:var(--orange)"></i>Actual</span><span><i class="dot"></i>Actual so far, not finished</span></div></div>
+<div class="g"><section><h2>Signal rank, past year</h2><p class="m">Percentile among all stocks: 100 is the highest.</p><svg id="cStock" role="img" aria-label="Signal percentile history"></svg></section>
+<section><h2>What feeds the signal</h2><p class="m">Percentile of each input on the latest day.</p><div id="feat"></div><h2 style="margin-top:20px">Factor exposures</h2><p class="m">Standard deviations from the market average.</p><div id="expo"></div></section></div></div></div>
+<div class="w" style="padding-block:28px"><p class="m">All backtest predictions are out of sample. Live returns are residual returns, after removing market, sector and style moves, so they differ from what a price chart shows. The t-stat is Newey-West, which corrects for overlapping outcomes. Profit assumes factor exposure is hedged daily at no cost, and leaves out market impact and borrow fees. The verdict in the title always uses the full period and the factor-neutral signal. <span id="bias">The universe is today's S&amp;P 500, so results carry survivorship bias. </span>This is a research tool, not investment advice.</p></div>
+</main><div id="tip" hidden></div>
+<script id="data" type="application/json">__PAYLOAD__</script>
+<script id="live" type="application/json">__LIVE__</script>
+<script>{
+const D=JSON.parse(document.getElementById('data').textContent),$=i=>document.getElementById(i),NS='http://www.w3.org/2000/svg';
+const NAMES={lgbm:'LightGBM',ridge:'Ridge'};
+const FEAT={res_momentum:'12-1 month momentum',res_return_5d:'5-day return',res_return_21d:'21-day return',volume_change:'Volume change',vol_change:'Volatility change',dist_52w_high:'Near 52-week high'};
+const ok=a=>a.filter(v=>v!==null),mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+const sd=a=>{const m=mean(a);return Math.sqrt(a.reduce((s,v)=>s+(v-m)*(v-m),0)/(a.length-1))};
+const sharpe=a=>mean(a)/sd(a)*Math.sqrt(252);
+const nw=(a,L)=>{const m=mean(a),n=a.length,v=a.map(x=>x-m);let s=0;for(let k=0;k<=L;k++){let c=0;for(let i=k;i<n;i++)c+=v[i]*v[i-k];s+=(k?2*(1-k/(L+1)):1)*c/n}return m/Math.sqrt(s/n)};
+const fx=(v,d=2)=>Number.isFinite(v)?v.toFixed(d).replace(/^-(?=0\.?0*$)/,'').replace('-','\u2212'):'n/a';
+const day=s=>{const[y,m,d]=s.split('-');return `${+d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m-1]} ${y}`};
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
+const S=(p,tag,at,text)=>{const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);if(text!==undefined)e.textContent=text;p.append(e);return e};
+const tip=$('tip'),show=(e,t)=>{tip.textContent=t;tip.hidden=false;const r=tip.getBoundingClientRect();tip.style.left=Math.max(4,Math.min(e.clientX+14,innerWidth-r.width-4))+'px';tip.style.top=Math.max(4,e.clientY-r.height-10)+'px'},hide=()=>tip.hidden=true;
+const ticks=(lo,hi)=>{const raw=(hi-lo)/5,p=10**Math.floor(Math.log10(raw)),s=[1,2,5,10].find(m=>m*p>=raw)*p,o=[];for(let v=Math.ceil(lo/s-1e-9)*s;v<=hi+1e-9;v+=s)o.push(Math.abs(v)<1e-12?0:v);return[o,Math.max(0,-Math.floor(Math.log10(s)+1e-9))]};
+const frame=(svg,lo,hi)=>{svg.replaceChildren();const W=svg.clientWidth,H=240,l=48,b=26,y=v=>10+(hi-v)/(hi-lo)*(H-b-10),[t,dp]=ticks(lo,hi);for(const v of t){S(svg,'line',{x1:l,x2:W,y1:y(v),y2:y(v),stroke:v===0?'var(--muted)':'var(--line)'});S(svg,'text',{x:l-8,y:y(v)+4,'text-anchor':'end'},fx(v,dp))}return{W,H,l,b,y}};
+function lines(svg,dates,series,fixed,dp=2){
+  const all=ok(series.flatMap(s=>s.v));if(!all.length){svg.replaceChildren();S(svg,'text',{x:10,y:120},'Not enough history in this range');return}
+  let[lo,hi]=fixed||[Math.min(0,...all),Math.max(0,...all)];if(lo===hi)hi=lo+1;
+  const{W,H,l,b,y}=frame(svg,lo,hi),n=dates.length,x=i=>l+i/Math.max(1,n-1)*(W-l-4),k=Math.max(2,Math.min(5,Math.floor((W-l)/110)));
+  for(let j=0;j<k;j++){const i=Math.round(j*(n-1)/(k-1)),[Y,M]=dates[i].split('-');S(svg,'text',{x:x(i),y:H-6,'text-anchor':j?j===k-1?'end':'middle':'start'},'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[M-1]+' '+Y)}
+  for(const s of series){let p='',on=false;s.v.forEach((v,i)=>{if(v===null){on=false;return}p+=(on?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1);on=true});S(svg,'path',{d:p,fill:'none',stroke:s.c,'stroke-width':2,'stroke-linejoin':'round'})}
+  const c=S(svg,'line',{y1:10,y2:H-b,stroke:'var(--muted)',visibility:'hidden'});
+  svg.onpointermove=e=>{const i=Math.max(0,Math.min(n-1,Math.round((e.clientX-svg.getBoundingClientRect().left-l)/(W-l-4)*(n-1))));c.setAttribute('x1',x(i));c.setAttribute('x2',x(i));c.setAttribute('visibility','visible');show(e,day(dates[i])+series.map(s=>`\n${s.v[i]===null?'n/a':fx(s.v[i],dp)}  ${s.n}`).join(''))};
+  svg.onpointerleave=()=>{hide();c.setAttribute('visibility','hidden')}}
+function bars(svg,names,vals,dp,unit){
+  const m=Math.max(...vals.map(Math.abs))||1,lo=Math.min(0,...vals)-(Math.min(...vals)<0?m*.18:0),hi=Math.max(0,...vals)+m*.18,{W,H,l,y}=frame(svg,lo,hi),w=(W-l)/names.length,bw=Math.min(56,w*.6);
+  names.forEach((nm,i)=>{const v=vals[i],cx=l+w*(i+.5),top=Math.min(y(v),y(0));const r=S(svg,'rect',{x:cx-bw/2,y:top,width:bw,height:Math.max(1,Math.abs(y(v)-y(0))),rx:3,fill:'var(--blue)'});S(svg,'text',{x:cx,y:v<0?y(v)+16:y(v)-6,'text-anchor':'middle',style:'fill:var(--ink)'},fx(v,dp));S(svg,'text',{x:cx,y:H-6,'text-anchor':'middle'},nm);r.onpointermove=e=>show(e,`${fx(v,dp)} ${unit}\n${nm}`);r.onpointerleave=hide})}
+const roll=(a,w)=>a.map((_,i)=>{if(i<w-1)return null;const s=ok(a.slice(i-w+1,i+1));return s.length>w*.8?mean(s):null}),cum=a=>{let s=0;return a.map(v=>v===null?null:(s+=v)*100)};
+const TEXT2=new Set(['top','bottom','lvPicks']);   // tables whose second column is text
+const table=(t,head,rows)=>{const h=t.createTHead?(t.replaceChildren(),t.createTHead().insertRow()):0;head.forEach((c,i)=>h.append(el('th',c,i===1&&TEXT2.has(t.id)?'l':'')));const b=t.createTBody();for(const r of rows){const tr=b.insertRow();r.forEach((c,i)=>{const td=el('td',c.nodeType?undefined:c,i===1&&TEXT2.has(t.id)?'l':'');if(c.nodeType)td.append(c);tr.append(td)})}};
+const rows=(box,items)=>{box.replaceChildren(...items.map(([n,v,a,w])=>{const r=el('div',undefined,'bar'),t=el('span',undefined,'t'),i=el('i');i.style.left=a+'%';i.style.width=w+'%';t.append(i);r.append(el('span',n),t,el('span',v));return r}))};
+const HS=[...new Set(Object.keys(D.specs).map(k=>+k.split('|')[1]))];
+HS.forEach(h=>{const o=el('option',h+' days');o.value=h;$('horizon').append(o)});
+$('sim').hidden=!D.simulated;$('bias').hidden=D.simulated;$('netKey').textContent=`Net of ${fx(D.costBps,0)} bps per side`;
+D.tickers.forEach(t=>{const o=el('option');o.value=t;$('names').append(o)});
+const L=JSON.parse($('live').textContent);
+const key=()=>[$('model').value,$('horizon').value,$('signal').value].join('|'),pc2=v=>v===null||!Number.isFinite(v)?'n/a':fx(v/100,2)+'%',short=s=>{const[,m,d]=s.split('-');return `${+d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m-1]}`};
+// Two lines on one axis. `open` marks days whose outcome is still building up: dashed line, hollow dot.
+function pair(svg,dates,pred,act,open,fixed,fmt,slots=0){
+  const all=ok([...pred,...act]);if(!all.length){svg.replaceChildren();S(svg,'text',{x:10,y:120},'Nothing has finished yet');return}
+  let[lo,hi]=fixed||[Math.min(0,...all),Math.max(0,...all)];const pad=fixed?0:(hi-lo||1)*.08;if(!fixed){lo-=lo<0?pad:0;hi+=pad}
+  const{W,H,l,b,y}=frame(svg,lo,hi),n=Math.max(slots,dates.length),x=i=>l+8+i/Math.max(1,n-1)*(W-l-16),k=Math.max(2,Math.min(5,Math.floor((W-l)/90))),step=Math.max(1,Math.ceil((n-1)/(k-1)));
+  for(let i=0;i<dates.length;i+=step)S(svg,'text',{x:x(i),y:H-6,'text-anchor':i?x(i)>W-24?'end':'middle':'start'},short(dates[i]));
+  const path=(v,c,keep,dash)=>{let p='',on=false;v.forEach((q,i)=>{if(q===null||!keep(i)){on=false;return}p+=(on?'L':'M')+x(i).toFixed(1)+' '+y(q).toFixed(1);on=true});S(svg,'path',{d:p,fill:'none',stroke:c,'stroke-width':2,'stroke-linejoin':'round',...(dash?{'stroke-dasharray':'4 4'}:{})})};
+  path(pred,'var(--blue)',()=>true);path(act,'var(--orange)',i=>!open[i]);path(act,'var(--orange)',i=>open[i]||(i+1<dates.length&&open[i+1]),true);
+  if(dates.length<=30)pred.forEach((q,i)=>q!==null&&S(svg,'circle',{cx:x(i),cy:y(q),r:4,fill:'var(--blue)',stroke:'var(--bg)','stroke-width':1}));
+  act.forEach((q,i)=>q!==null&&(open[i]||dates.length<=30)&&S(svg,'circle',{cx:x(i),cy:y(q),r:4,fill:open[i]?'var(--bg)':'var(--orange)',stroke:open[i]?'var(--orange)':'var(--bg)','stroke-width':open[i]?2:1}));
+  const c=S(svg,'line',{y1:10,y2:H-b,stroke:'var(--muted)',visibility:'hidden'});
+  svg.onpointermove=e=>{const i=Math.max(0,Math.min(dates.length-1,Math.round((e.clientX-svg.getBoundingClientRect().left-l-8)/(W-l-16)*(n-1))));c.setAttribute('x1',x(i));c.setAttribute('x2',x(i));c.setAttribute('visibility','visible');show(e,`${day(dates[i])}\n${pred[i]===null?'not locked':fmt(pred[i])}  predicted\n${act[i]===null?'no outcome yet':fmt(act[i])}  ${open[i]?'actual so far':'actual'}`)};
+  svg.onpointerleave=()=>{hide();c.setAttribute('visibility','hidden')}}
+// Each day opens 1/h of the position, so overlapping outcomes are not counted h times.
+const running=(d,p,a,h)=>{let x=0,y=0;const o=[[],[],[]];d.forEach((t,i)=>{if(p[i]===null||a[i]===null)return;o[0].push(t);o[1].push(x+=p[i]/h);o[2].push(y+=a[i]/h)});return o};
+function live(){
+  const s=L.specs[key()],b=L.back&&L.back[key()],h=+$('horizon').value,done=L.elapsed.map(e=>e>=h),N=L.dates.length,had=s.pred.map(v=>v!==null),nLock=had.filter(Boolean).length,fin=had.map((v,i)=>v&&done[i]),nFin=fin.filter(Boolean).length,missed=N-nLock,sum=$('view').value==='sum';
+  const open=done.map(v=>!v),per=v=>v.map(q=>q===null?null:q/100),left=h-Math.max(...L.elapsed);
+  $('lvSub').textContent=`Predictions are locked each evening, before the next US session opens, and never changed. ${nLock} ${nLock===1?'day':'days'} locked since ${day(L.dates[0])}, ${nFin} finished at ${h} days. `+(nFin?'':`The first result needs ${left} more trading ${left===1?'day':'days'}. `)+(missed?`${missed} missed and left blank.`:'');
+  const what=sum?'Sum over finished days, % of one side, each day weighted 1/'+h+'.':`How far the top-ranked fifth beat the bottom fifth over the next ${h} trading days, %.`;
+  document.querySelectorAll('.lvWhat').forEach(e=>e.textContent=what);const f=v=>fx(v,2)+'%';
+  if(sum){const o=running(L.dates,s.pred,s.act.map((v,i)=>done[i]?v:null),h);pair($('cLive'),o[0],per(o[1]),per(o[2]),o[0].map(()=>false),0,f,10)}
+  else pair($('cLive'),L.dates,per(s.pred),per(s.act),open,0,f,10);
+  if(b){$('bkSub').textContent=`The same chart for the last ${b.dates.length} backtest days with a full outcome.`;const o=sum?running(b.dates,b.pred,b.act,h):[b.dates,b.pred,b.act];pair($('cBack'),o[0],per(o[1]),per(o[2]),o[0].map(()=>false),0,f)}
+  const at=a=>a.filter((_,i)=>fin[i]),ic=at(s.ic),avg=a=>a.length?mean(a):NaN;
+  table($('lvScore'),['','Live','Backtest'],[['Days finished',String(nFin),b?String(b.days):'n/a'],['Mean rank IC',ic.length?fx(mean(ic),4):'none yet',b?fx(b.ic,4):'n/a'],['Days with IC above zero',ic.length?fx(ic.filter(v=>v>0).length/ic.length*100,0)+'%':'none yet',b?fx(b.up*100,0)+'%':'n/a'],['t-stat',ic.length>=63?fx(nw(ic,h),1):'needs 63 days',b?fx(b.t,1):'n/a'],['Average predicted gap',nFin?pc2(avg(at(s.pred))):'none yet',''],['Average actual gap',nFin?pc2(avg(at(s.act))):'none yet','']]);
+  const yrs=b&&b.t>0?b.days*(D.hurdle/b.t)**2/252:0;
+  $('lvPower').textContent=yrs>1?`At the backtest's strength, this signal would need about ${fx(yrs,0)} years of live days to reach a t-stat of ${fx(D.hurdle,1)}. The live record can show that something broke much sooner than it can prove an edge.`:'The backtest found no positive signal here, so there is no edge for the live record to confirm.';
+  const off=N-s.stock.length,last=+$('lvDay').value-off,p=s.stock[last],a=L.actual[h][last],ix=p.map((_,i)=>i).filter(i=>p[i]!==null).sort((i,j)=>p[j]-p[i]);
+  $('lvPickSub').textContent=`Five highest and five lowest, locked ${new Date(L.lockedAt[off+last]).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short'})} from the ${short(L.dates[off+last])} close.`;
+  const pick=i=>{const k=el('button',L.tickers[i]);k.type='button';k.onclick=()=>{$('ticker').value=L.tickers[i];stock();$('stock').scrollIntoView()};return[k,D.sectors[D.tickers.indexOf(L.tickers[i])]||'',pc2(p[i]),a[i]===null?'waiting':pc2(a[i])]};
+  table($('lvPicks'),['Stock','Sector','Predicted','Actual so far'],[...ix.slice(0,5),...ix.slice(-5)].map(pick));
+  table($('lvLog'),['Prediction date','Locked at (UTC)','Predicted gap','Actual gap','Rank IC','Status'],L.dates.map((d,i)=>[day(d),L.lockedAt[i]?L.lockedAt[i].slice(0,16).replace('T',' '):'missed',pc2(s.pred[i]),pc2(s.act[i]),s.ic[i]===null?'n/a':fx(s.ic[i],3),!had[i]?'missed':done[i]?'finished':`${L.elapsed[i]} of ${h} days`]).reverse())}
+function liveStock(t){
+  const j=L?L.tickers.indexOf(t):-1;$('lvStock').hidden=j<0;if(j<0)return;
+  const s=L.specs[key()],h=+$('horizon').value,off=L.dates.length-s.stock.length,pct=r=>{if(r[j]===null)return null;const v=ok(r);return v.filter(q=>q<=r[j]).length/v.length*100};
+  const p=s.stock.map(pct),a=L.actual[h].map((r,i)=>p[i]===null?null:pct(r)),el0=L.elapsed.slice(off);
+  $('lvStockSub').textContent=`Percentile among all stocks for the ${h} trading days after each prediction. A good signal keeps the two lines close.`;
+  pair($('cLiveStock'),L.dates.slice(off),p,a,el0.map(e=>e<h),[0,100],v=>fx(v,0),10)}
+const spec=()=>D.specs[[$('model').value,$('horizon').value,$('signal').value].join('|')];
+function draw(){
+  const s=spec(),h=+$('horizon').value,n=+$('range').value,from=n?Math.max(0,D.dates.length-n):0,cut=a=>a.slice(from),dates=cut(D.dates),ic=ok(cut(s.ic[h])),g=ok(cut(s.gross)),net=ok(cut(s.net)),to=ok(cut(s.turnover));
+  const V={'Passes':'passes every check','Predictive, but not tradable after costs':'predicts returns, but costs eat the profit','Suggestive only':'shows a hint of alpha, not proof','No reliable alpha':'shows no reliable alpha'};
+  $('title').textContent=`${NAMES[$('model').value]} at ${h} days ${V[s.verdict]}`;
+  $('sub').textContent=`${day(dates[0])} to ${day(dates.at(-1))}, ${ok(s.rank.at(-1)).length} stocks ranked on the latest day.`;
+  const t=nw(ic,h),be=mean(g)/mean(to)*1e4;
+  $('kpi').replaceChildren(...[[fx(mean(ic),4),'Mean rank IC',`Positive on ${fx(ic.filter(v=>v>0).length/ic.length*100,0)}% of days`],[fx(t,1),'t-stat',`Needs ${fx(D.hurdle,1)} to count`],[fx(sharpe(g)),'Gross Sharpe',`${fx(mean(g)*25200,1)}% a year`],[fx(sharpe(net)),'Net Sharpe',`${fx(mean(net)*25200,1)}% a year`],[fx(be,1)+' bps','Break-even cost',`Assumed cost is ${fx(D.costBps,0)} bps`]].map(([v,a,b])=>{const d=el('div');d.append(el('span',a),el('b',v),el('span',b,'m'));return d}));
+  lines($('cIc'),dates,[{n:'63-day average rank IC',c:'var(--blue)',v:cut(roll(s.ic[h],63))}],0,3);
+  lines($('cPnl'),dates,[{n:'gross, %',c:'var(--orange)',v:cum(cut(s.gross))},{n:'net, %',c:'var(--blue)',v:cum(cut(s.net))}],0,1);
+  $('qSub').textContent=`Mean ${h}-day residual return in bps, from lowest-ranked fifth (Q1) to highest (Q5).`;
+  bars($('cQ'),s.quintiles.map((_,i)=>'Q'+(i+1)),s.quintiles.map(q=>mean(ok(cut(q)))*1e4),1,'bps');
+  const hs=Object.keys(s.ic).map(Number).sort((a,b)=>a-b);bars($('cD'),hs.map(k=>k===1?'1 day':k+' days'),hs.map(k=>mean(ok(cut(s.ic[k])))),4,'rank IC');
+  const ys=[...new Set(dates.map(d=>d.slice(0,4)))],pick=(a,y)=>ok(cut(a).filter((_,i)=>dates[i].startsWith(y))),pc=a=>a.length?fx(a.reduce((p,q)=>p+q,0)*100,1)+'%':'n/a';
+  table($('years'),['Year','Days','Mean rank IC','Gross profit','Net profit','Traded per day'],ys.map(y=>{const i=pick(s.ic[h],y),tt=pick(s.turnover,y);return[y,String(dates.filter(d=>d.startsWith(y)).length),i.length?fx(mean(i),4):'n/a',pc(pick(s.gross,y)),pc(pick(s.net,y)),tt.length?fx(mean(tt)*100,0)+'%':'n/a']}));
+  const now=s.rank.at(-1),old=s.rank.at(-2)||now,idx=D.tickers.map((_,i)=>i).filter(i=>now[i]!==null).sort((a,b)=>now[b]-now[a]);
+  const row=i=>{const b=el('button',D.tickers[i]);b.type='button';b.onclick=()=>{$('ticker').value=D.tickers[i];stock();$('stock').scrollIntoView()};const c=old[i]===null?null:now[i]-old[i];return[b,D.sectors[i],String(now[i]),c===null?'new':(c>0?'+':'')+fx(c,0)]};
+  table($('top'),['Stock','Sector','Rank','5-day change'],idx.slice(0,10).map(row));table($('bottom'),['Stock','Sector','Rank','5-day change'],idx.slice(-10).reverse().map(row));
+  document.querySelectorAll('.rankSub').forEach(e=>e.textContent=`Percentile on ${day(D.weeks.at(-1))}. Pick a ticker for detail.`);
+  if(!$('ticker').value)$('ticker').value=D.tickers[idx[0]];$('live-s').hidden=!L;if(L)live();stock()}
+function stock(){
+  const i=D.tickers.indexOf($('ticker').value.trim().toUpperCase());if(i<0){$('stockSub').textContent='No stock with that ticker. The details below are for the last one found.';return}
+  liveStock(D.tickers[i]);const s=spec(),h=s.rank.map(r=>r[i]),p=h.at(-1);
+  $('stockSub').textContent=`${D.tickers[i]}, ${D.sectors[i]}. `+(p===null?'Not ranked on the latest day.':`Rank ${p} of 100: ${p>80?'in the long fifth':p<=20?'in the short fifth':'in the middle, no position'}.`);
+  lines($('cStock'),D.weeks,[{n:'percentile',c:'var(--blue)',v:h}],[0,100],0);
+  rows($('feat'),Object.entries(D.features).map(([k,v])=>[FEAT[k]||k,v[i]===null?'n/a':String(v[i]),0,v[i]||0]));
+  rows($('expo'),Object.entries(D.exposures).map(([k,v])=>{const z=v[i],c=Math.max(-3,Math.min(3,z||0));return[k[0].toUpperCase()+k.slice(1),z===null?'n/a':fx(z,1),50+Math.min(0,c)/6*100,Math.abs(c)/6*100]}))}
+$('controls').onchange=draw;$('view').onchange=live;$('lvDay').onchange=live;
+if(L){const a=Object.values(L.specs)[0].stock,off=L.dates.length-a.length,n=a.map((_,i)=>i).filter(i=>a[i].some(v=>v!==null)).reverse();
+  n.forEach(i=>{const o=el('option',day(L.dates[off+i])+(L.elapsed[off+i]?'':', latest'));o.value=off+i;$('lvDay').append(o)});
+  const seen=n.find(i=>L.elapsed[off+i]>0);$('lvDay').value=off+(seen??n[0])}   // newest day with an outcome, else the newest
+$('controls').onsubmit=e=>e.preventDefault();$('ticker').oninput=stock;
+let width=0;const ro=new ResizeObserver(()=>{const w=$('cIc').clientWidth;if(w!==width){width=w;draw()}});ro.observe(document.body);width=$('cIc').clientWidth;draw();
+}</script></body></html>

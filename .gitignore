@@ -1,0 +1,11 @@
+data/*
+!data/README.md
+__pycache__/
+.ipynb_checkpoints/
+.pytest_cache/
+outputs_simulated/
+live/cache/
+live/live.json
+*.tmp
+outputs/predictions_*.parquet
+_site/

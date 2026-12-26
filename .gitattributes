@@ -1,0 +1,4 @@
+# The record is checked by hash, so git must never change its line endings.
+live/** -text
+outputs/*.html linguist-generated
+notebooks/** linguist-documentation
