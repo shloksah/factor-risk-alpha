@@ -79,7 +79,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Live record $(tail -1 live/manifest.csv | cut -d, -f1)"
-          git pull --rebase
+          git pull --rebase --autostash        # the refreshed dashboard.html stays uncommitted
           git push
 
       - name: Package the page
