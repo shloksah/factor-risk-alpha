@@ -92,7 +92,7 @@ The dashboard plots predicted against actual for each locked day, with the end o
 ### How it runs on GitHub
 
 `.github/workflows/daily.yml` runs this command at 19:52 New York time on weekdays, commits `live/` and publishes the page to GitHub Pages.
-Two later runs retry if Yahoo was down or GitHub skipped the first. If all three fail, the day stays blank.
+It tries again every hour until 6:52, in case Yahoo is down or GitHub starts a run late. Once a day is locked, the rest stop early. If every run fails, the day stays blank.
 **GitHub is the only writer of `live/`.** To run it yourself, use a fork or don't push the result.
 
 ## Method

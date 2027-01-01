@@ -1,15 +1,14 @@
 name: Daily predictions
 
 # After each US close: lock the day's predictions, grade earlier ones, publish the dashboard.
-# The 22:20 and 05:40 runs are retries for when Yahoo or GitHub had a bad evening. They stop
-# early if the day is already locked. All three finish before the next open at 9:30.
+# GitHub can start scheduled runs hours late or skip them, so one is asked for every hour
+# until morning. The first to run does the work; the rest see the day is locked and stop.
+# A run that starts after the next open (9:30) refuses to lock.
 on:
   schedule:
-    - cron: "52 19 * * 1-5"
+    - cron: "52 19-23 * * 1-5"
       timezone: "America/New_York"
-    - cron: "20 22 * * 1-5"
-      timezone: "America/New_York"
-    - cron: "40 5 * * 2-6"
+    - cron: "52 0-6 * * 2-6"
       timezone: "America/New_York"
   workflow_dispatch:
   push:
@@ -80,7 +79,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Live record $(tail -1 live/manifest.csv | cut -d, -f1)"
-          git pull --rebase
+          git pull --rebase --autostash        # the refreshed dashboard.html stays uncommitted
           git push
 
       - name: Package the page
